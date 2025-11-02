@@ -1,15 +1,14 @@
 import asyncio
 from typing import Any
-from langchain_core.messages import SystemMessage, HumanMessage
+from langchain_core.messages import SystemMessage, HumanMessage, AIMessage
 from langchain_openai import ChatOpenAI
 from pydantic import SecretStr
 from task._constants import OPENAI_API_KEY
 from task.user_client import UserClient
 
-#TODO:
-# Before implementation open the `flow_diagram.png` to see the flow of app
+NO_MATCHES_FOUND = "NO_MATCHES_FOUND"
 
-BATCH_SYSTEM_PROMPT = """You are a user search assistant. Your task is to find users from the provided list that match the search criteria.
+BATCH_SYSTEM_PROMPT = f"""You are a user search assistant. Your task is to find users from the provided list that match the search criteria.
 
 INSTRUCTIONS:
 1. Analyze the user question to understand what attributes/characteristics are being searched for
@@ -19,7 +18,7 @@ INSTRUCTIONS:
 
 OUTPUT FORMAT:
 - If you find matching users: Return their full details exactly as provided, maintaining the original format
-- If no users match: Respond with exactly "NO_MATCHES_FOUND"
+- If no users match: Respond with exactly "{NO_MATCHES_FOUND}"
 - If uncertain about a match: Include the user with a note about why they might match"""
 
 FINAL_SYSTEM_PROMPT = """You are a helpful assistant that provides comprehensive answers based on user search results.
@@ -54,20 +53,19 @@ class TokenTracker:
             'batch_tokens': self.batch_tokens
         }
 
-#TODO:
-# 1. Create ChatOpenAI client
-#    hint: api_version set as empty string if you gen an error that indicated that api_version cannot be None
-# 2. Create TokenTracker
+chat_open_ai = ChatOpenAI(api_key=OPENAI_API_KEY, model="gpt-5")
+token_tracker = TokenTracker()
+
 
 def join_context(context: list[dict[str, Any]]) -> str:
-    #TODO:
-    # You cannot pass raw JSON with user data to LLM (" sign), collect it in just simple string or markdown.
-    # You need to collect it in such way:
-    # User:
-    #   name: John
-    #   surname: Doe
-    #   ...
-    raise NotImplementedError
+    lines = []
+    for i, item in enumerate(context, start=1):
+        lines.append(f"User {i}:")
+        for key, value in item.items():
+            lines.append(f"  {key}: {value}")
+        lines.append("")
+
+    return "\n".join(lines).strip()
 
 
 async def generate_response(system_prompt: str, user_message: str) -> str:
@@ -80,7 +78,18 @@ async def generate_response(system_prompt: str, user_message: str) -> str:
     # 4. Add tokens to `token_tracker`
     # 5. Print response content and `total_tokens`
     # 5. return response content
-    raise NotImplementedError
+    system_message = SystemMessage(content=system_prompt)
+    user_message = HumanMessage(content=user_message)
+    messages = [system_message, user_message]
+
+    response: AIMessage = await chat_open_ai.ainvoke(input=messages)
+    spent_tokens = response.response_metadata["token_usage"]["total_tokens"]
+    token_tracker.add_tokens(spent_tokens)
+    response_content = response.content
+    print(f"Response:{response_content}")
+    print(f"Spent tokens: {spent_tokens}")
+    return response_content
+
 
 
 async def main():
@@ -90,6 +99,31 @@ async def main():
     user_question = input("> ").strip()
     if user_question:
         print("\n--- Searching user database ---")
+        user_client = UserClient()
+        users = user_client.get_all_users()
+
+
+        batch_size = 100
+        user_batches = []
+        for i in range(0, len(users), 100):
+            user_batches.append(users[i:i + batch_size])
+
+        tasks = []
+        for user_batch in user_batches:
+            task = asyncio.create_task(generate_response(BATCH_SYSTEM_PROMPT, USER_PROMPT.format(context=user_batch, query=user_question)))
+            tasks.append(task)
+
+        results = await asyncio.gather(*tasks)
+        actual_results = [result for result in results if result != NO_MATCHES_FOUND]
+        if actual_results:
+            joined_results = "\n\n".join(actual_results).strip()
+            response = await generate_response(FINAL_SYSTEM_PROMPT, USER_PROMPT.format(context=joined_results,
+                                                                      query=f"you need to make augmentation of retrieved result and user question: {user_question}"))
+        else:
+            print(NO_MATCHES_FOUND)
+        print(f"Token usage information: {token_tracker.get_summary()}")
+
+
 
         #TODO:
         # 1. Get all users (use UserClient)
@@ -108,7 +142,6 @@ async def main():
         #           - User prompt: you need to make augmentation of retrieved result and user question
         # 6. Otherwise prin the info that `No users found matching`
         # 7. In the end print info about usage, you will be impressed of how many tokens you have used. (imagine if we have 10k or 100k users 😅)
-    raise NotImplementedError
 
 
 if __name__ == "__main__":
