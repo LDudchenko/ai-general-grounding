@@ -169,7 +169,7 @@ class UserRAG:
 
     async def output_grounding(self, llm_response: str):
         user_ids = re.findall(r'\d+', llm_response)
-        user_ids = [int(uid) for uid in user_ids]
+        user_ids = {int(uid) for uid in user_ids}
 
         users = []
         for user_id in user_ids:
@@ -178,10 +178,6 @@ class UserRAG:
             except Exception:
                 print(f"User with id={user_id} could not be found")
         return self._join_users(users)
-
-    async def _get_llm_reponse_as_dict(self, llm_response: str) -> dict:
-        data = json.loads(llm_response)
-        return {k: [int(i) for i in v] for k, v in data.items()}
 
     def _join_users(self, context: list[dict[str, Any]]) -> str:
         lines = []
@@ -208,6 +204,7 @@ async def main():
             context = await rag.retrieve_context(user_question)
             augmented_prompt = rag.augment_prompt(user_question, context)
             answer = await rag.generate_answer(augmented_prompt)
+            print(f"LLM Answer: {answer}")
             enriched_answer = await rag.output_grounding(answer)
             print(f"Answer: {enriched_answer}")
 
