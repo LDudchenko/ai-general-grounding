@@ -108,7 +108,7 @@ class UserRAG:
         users = user_client.get_all_users()
         documents = []
         for user in users:
-            documents.append(Document(page_content=await self._format_user_document(user)))
+            documents.append(Document(page_content=await self._format_user_document(user), metadata={"id": user["id"]} ))
 
         self.vectorstore = await self._create_vectorstore_with_batching(documents)
         print("✅ Vectorstore is ready.")
@@ -147,7 +147,42 @@ class UserRAG:
 
         return vectorstore
 
+    async def _update_vectorstore(self):
+        print("Checking for updates in user data...")
+
+        all_users = self.user_client.get_all_users()
+        current_user_ids = {u["id"] for u in all_users}
+        stored_user_ids = self._get_vectorstore_user_ids()
+
+        new_users = [u for u in all_users if u["id"] not in stored_user_ids]
+        deleted_users = stored_user_ids - current_user_ids
+
+        if new_users:
+            new_docs = [
+                Document(
+                    page_content=await self._format_user_document(user),
+                    metadata={"id": user["id"]}
+                )
+                for user in new_users
+            ]
+            await self.vectorstore.aadd_documents(new_docs)
+            print(f"✅ Added {len(new_users)} new users to vectorstore")
+
+        if deleted_users:
+            self.vectorstore.delete(ids=[str(uid) for uid in deleted_users])
+            print(f"🗑️ Removed {len(deleted_users)} users from vectorstore")
+
+
+    def _get_vectorstore_user_ids(self) -> set[int]:
+        data = self.vectorstore.get()
+        ids = set()
+        for metadata in data.get("metadatas", []):
+            if metadata and "id" in metadata:
+                ids.add(metadata["id"])
+        return ids
+
     async def retrieve_context(self, query: str, k: int = 10, score: float = 0.1) -> str:
+        await self._update_vectorstore()
         results = self.vectorstore.similarity_search_with_relevance_scores(query = query, k = k, score_threshold = score)
         context_parts = []
         for doc, relevance_score in results:
