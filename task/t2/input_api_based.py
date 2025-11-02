@@ -1,8 +1,9 @@
+import asyncio
 from enum import StrEnum
 from typing import Any
 from langchain_core.messages import SystemMessage, HumanMessage
 from langchain_core.output_parsers import PydanticOutputParser
-from langchain_core.prompts import SystemMessagePromptTemplate, ChatPromptTemplate
+from langchain_core.prompts import SystemMessagePromptTemplate, ChatPromptTemplate, HumanMessagePromptTemplate
 from langchain_openai import ChatOpenAI
 from openai import BaseModel
 from pydantic import SecretStr, Field
@@ -63,6 +64,21 @@ USER_PROMPT = """## RAG CONTEXT:
 # 1. Create ChatOpenAI client
 # 2. Create UserClient
 
+llm_client = ChatOpenAI(api_key=OPENAI_API_KEY, model="gpt-5")
+user_client = UserClient()
+
+class SearchField(StrEnum):
+    NAME = "name"
+    SURNAME = "surname"
+    EMAIL = "email"
+
+class SearchRequest(BaseModel):
+    search_field: SearchField
+    search_value: str
+
+class SearchRequests(BaseModel):
+    search_request_parameters: list[SearchRequest]
+
 
 #TODO:
 # Now we need to create pydentic models that will be user for search and their JSON schema will be passed to LLM by
@@ -78,6 +94,29 @@ USER_PROMPT = """## RAG CONTEXT:
 
 def retrieve_context(user_question: str) -> list[dict[str, Any]]:
     """Extract search parameters from user query and retrieve matching users."""
+    parser = PydanticOutputParser(pydantic_object=SearchRequests)
+    messages = [
+        SystemMessagePromptTemplate.from_template(QUERY_ANALYSIS_PROMPT),
+        HumanMessagePromptTemplate.from_template("{user_input}")
+    ]
+
+    prompt = ChatPromptTemplate.from_messages(messages=messages).partial(
+        format_instructions=parser.get_format_instructions()
+    )
+
+    search_requests: SearchRequests = (prompt | llm_client | parser).invoke(
+        {"user_input": user_question}
+    )
+
+    if search_requests.search_request_parameters:
+        requests_dict = {}
+        for search_request in search_requests.search_request_parameters:
+            requests_dict[search_request.search_field] = search_request.search_value
+            print(requests_dict)
+            return user_client.search_users(**requests_dict)
+    else:
+        print("No specific search parameters found!")
+        return []
     #TODO:
     # 1. Create PydanticOutputParser with `pydantic_object=SearchRequests` as `parser`
     # 2. Create messages array with:
@@ -93,31 +132,44 @@ def retrieve_context(user_question: str) -> list[dict[str, Any]]:
     #       - search users (**requests_dict) with `user_client`
     #       - return users that you found
     # 6. Otherwise print 'No specific search parameters found!' and return empty array
-    raise NotImplementedError
 
 
 def augment_prompt(user_question: str, context: list[dict[str, Any]]) -> str:
     """Combine user query with retrieved context into a formatted prompt."""
+    lines = []
+    for i, item in enumerate(context, start=1):
+        lines.append(f"User {i}:")
+        for key, value in item.items():
+            lines.append(f"  {key}: {value}")
+        lines.append("")
+    context = "\n".join(lines).strip()
+    augmented_prompt = USER_PROMPT.format(context=context, query=user_question)
+    print(augmented_prompt)
+    return augmented_prompt
     #TODO:
     # 1. Prepare context from users JSONs in the same way as in `no_grounding.py` `join_context` method (collect as one string)
     # 2. Make augmentation for USER_PROMPT
     # 3. print augmented prompt
     # 3. return augmented prompt
-    raise NotImplementedError
 
 
-def generate_answer(augmented_prompt: str) -> str:
+async def generate_answer(augmented_prompt: str) -> str:
     """Generate final answer using the augmented prompt."""
+    system_message = SystemMessage(content=SYSTEM_PROMPT)
+    user_message = HumanMessage(content=augmented_prompt)
+    messages = [system_message, user_message]
+
+    response = await llm_client.ainvoke(input=messages)
+    return response.content
     #TODO:
     # 1. Create messages array with:
     #       - SYSTEM_PROMPT
     #       - augmented_prompt
     # 2. Generate response, use invoke method with llm_client
     # 3. Return response content
-    raise NotImplementedError
 
 
-def main():
+async def main():
     print("Query samples:")
     print(" - I need user emails that filled with hiking and psychology")
     print(" - Who is John?")
@@ -132,11 +184,23 @@ def main():
     #       - make augmentation
     #       - generate answer with augmented prompt
     # 5. Otherwise print `No relevant information found`
-    raise NotImplementedError
+    while True:
+        user_question = input("> ").strip()
+        if user_question.lower() in ['quit', 'exit']:
+            break
+        context = retrieve_context(user_question)
+        if context:
+            augmented_prompt = augment_prompt(user_question, context)
+            answer = await generate_answer(augmented_prompt)
+            print(f"Answer: {answer}")
+        else:
+            print("No relevant information found")
+
+
 
 
 if __name__ == "__main__":
-    main()
+    asyncio.run(main())
 
 
 # The problems with API based Grounding approach are:
