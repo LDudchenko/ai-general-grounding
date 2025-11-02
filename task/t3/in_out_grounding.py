@@ -8,7 +8,7 @@ from langchain_chroma import Chroma
 from langchain_core.messages import HumanMessage, SystemMessage
 from langchain_core.documents import Document
 from langchain_core.output_parsers import PydanticOutputParser
-from langchain_core.prompts import SystemMessagePromptTemplate, ChatPromptTemplate
+from langchain_core.prompts import SystemMessagePromptTemplate, ChatPromptTemplate, HumanMessagePromptTemplate
 from langchain_openai import ChatOpenAI, OpenAIEmbeddings
 from pydantic import SecretStr, BaseModel, Field
 from task._constants import OPENAI_API_KEY
@@ -85,12 +85,20 @@ You have access to the context built from all users' `id` and `about_me` fields.
 Return only valid JSON, following **exactly** this structure:
 ```json
     {
-      "{hobby_name}": [<user_id_1>, <user_id_2>, <user_id_3>],
-      "{another_hobby}": [<user_id_4>, <user_id_5>]
+      "hobbies": {
+        "{hobby_name}": [<user_id_1>, <user_id_2>],
+        "{another_hobby}": [<user_id_3>]
+      }
     }
 ```
 """
 
+class HobbySearchResult(BaseModel):
+    """Schema for mapping hobbies to user IDs."""
+    hobbies: dict[str, list[int]] = Field(
+        ...,
+        description="Mapping from hobby name to a list of user IDs interested in that hobby."
+    )
 
 
 class UserRAG:
@@ -194,18 +202,17 @@ class UserRAG:
     def augment_prompt(self, query: str, context: str) -> str:
         return USER_PROMPT.format(context=context, query=query)
 
-    async def generate_answer(self, augmented_prompt: str) -> str:
-        system_message = SystemMessage(content=SYSTEM_PROMPT)
-        user_message = HumanMessage(content=augmented_prompt)
-        messages = [system_message, user_message]
+    async def generate_answer(self, augmented_prompt: str) -> HobbySearchResult:
+        parser = PydanticOutputParser(pydantic_object=HobbySearchResult)
 
-        response = await self.llm_client.ainvoke(input=messages)
-        return response.content
+        response = await self.llm_client.ainvoke([SystemMessage(content=SYSTEM_PROMPT),
+                                                  HumanMessage(content=augmented_prompt)])
+        return parser.parse(response.content)
 
-    async def output_grounding(self, llm_response: str):
-        user_ids = re.findall(r'\d+', llm_response)
-        user_ids = {int(uid) for uid in user_ids}
-
+    async def output_grounding(self, hobby_search_result: HobbySearchResult) -> str:
+        user_ids = set()
+        for ids in hobby_search_result.hobbies.values():
+            user_ids.update(ids)
         users = []
         for user_id in user_ids:
             try:
