@@ -4,7 +4,6 @@ from langchain_community.vectorstores import FAISS
 from langchain_core.messages import SystemMessage, HumanMessage
 from langchain_core.documents import Document
 from langchain_openai import OpenAIEmbeddings, ChatOpenAI
-from pydantic import SecretStr
 from task._constants import OPENAI_API_KEY
 from task.user_client import UserClient
 
@@ -52,10 +51,6 @@ class UserRAG:
             documents.append(Document(page_content=format_user_document(user)))
 
         self.vectorstore = await self._create_vectorstore_with_batching(documents)
-        #TODO:
-        # 1. Get all users (use UserClient)
-        # 2. Prepare array of Documents where page_content is `format_user_document(user)` (you need to iterate through users)
-        # 3. call `_create_vectorstore_with_batching` (don't forget that its async) and setup it as obj var `vectorstore`
         print("✅ Vectorstore is ready.")
         return self
 
@@ -79,15 +74,6 @@ class UserRAG:
             final_vectorstore.merge_from(store)
         return final_vectorstore
 
-        #TODO:
-        # 1. Split all `documents` on batches (100 documents in 1 batch). We need it since Embedding models have limited context window
-        # 2. Iterate through document batches and create array with tasks that will generate FAISS vector stores from documents:
-        #    https://api.python.langchain.com/en/latest/vectorstores/langchain_community.vectorstores.faiss.FAISS.html#langchain_community.vectorstores.faiss.FAISS.afrom_documents
-        # 3. Gather tasks with asyncio
-        # 4. Create `final_vectorstore` via merge of all vector stores:
-        #    https://api.python.langchain.com/en/latest/vectorstores/langchain_community.vectorstores.faiss.FAISS.html#langchain_community.vectorstores.faiss.FAISS.merge_from
-        # 6. Return `final_vectorstore`
-
     async def retrieve_context(self, query: str, k: int = 10, score: float = 0.1) -> str:
         results = self.vectorstore.similarity_search_with_relevance_scores(query = query, k = k, score_threshold = score)
         context_parts = []
@@ -96,13 +82,6 @@ class UserRAG:
             context_parts.append(doc.page_content)
 
         return "\n".join(context_parts)
-        #TODO:
-        # 1. Make similarity search:
-        #    https://api.python.langchain.com/en/latest/vectorstores/langchain_community.vectorstores.faiss.FAISS.html#langchain_community.vectorstores.faiss.FAISS.similarity_search_with_relevance_scores
-        # 2. Create `context_parts` empty array (we will collect content here)
-        # 3. Iterate through retrieved relevant docs (pay attention that its tuple (doc, relevance_score)) and:
-        #       - add doc page content to `context_parts` and then print score and content
-        # 4. Return joined context from `context_parts` with `\n\n` spliterator (to enhance readability)
 
     def augment_prompt(self, query: str, context: str) -> str:
         return USER_PROMPT.format(context=context, query=query)
@@ -113,24 +92,10 @@ class UserRAG:
         messages = [system_message, user_message]
 
         response = await self.llm_client.ainvoke(input=messages)
-        #TODO:
-        # 1. Create messages array with:
-        #       - system prompt
-        #       - user prompt
-        # 2. Generate response
-        #    https://python.langchain.com/docs/integrations/chat/openai/#invocation
-        # 3. Return response content
         return response.content
 
 
 async def main():
-
-    #TODO:
-    # 1. Create OpenAIEmbeddings
-    #    https://api.python.langchain.com/en/latest/embeddings/langchain_openai.embeddings.base.OpenAIEmbeddings.html
-    #    embedding model 'text-embedding-3-small'
-    #    I would recommend to set up dimensions as 384
-    # 2. Create ChatOpenAI
 
     embeddings = OpenAIEmbeddings(model="text-embedding-3-small",dimensions=384)
     llm_client = ChatOpenAI(api_key=OPENAI_API_KEY, model="gpt-5")
